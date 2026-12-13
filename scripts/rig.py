@@ -20,6 +20,10 @@ from anatomy import *
 
 FWD = Vector((0, -1, 0))
 UP = Vector((0, 0, 1))
+# a body that rests with bent elbows or knees (see human.py) overrides these
+ARM_Z = (FWD, FWD)              # direction each half of the arm bends towards
+PALM = .090                     # wrist to the middle of the grip
+ELBOW_REST = KNEE_REST = 0.0    # degrees already bent in the rest pose
 
 
 def mir(p, s):
@@ -99,12 +103,12 @@ def build_armature():
     for s, x in ((1, "_l"), (-1, "_r")):
         m = lambda p: mir(p, s)
         bone("clavicle" + x, m(CLAV), m(SHOULDER), "spine_05")
-        bone("upperarm" + x, m(SHOULDER), m(ELBOW), "clavicle" + x)
-        bone("upperarm_twist_01" + x, m(SHOULDER), m(SHOULDER + (ELBOW - SHOULDER) * .5), "upperarm" + x)
-        bone("lowerarm" + x, m(ELBOW), m(WRIST), "upperarm" + x)
-        bone("lowerarm_twist_01" + x, m(ELBOW + (WRIST - ELBOW) * .5), m(WRIST), "lowerarm" + x)
+        bone("upperarm" + x, m(SHOULDER), m(ELBOW), "clavicle" + x, z=m(ARM_Z[0]))
+        bone("upperarm_twist_01" + x, m(SHOULDER), m(SHOULDER + (ELBOW - SHOULDER) * .5), "upperarm" + x, z=m(ARM_Z[0]))
+        bone("lowerarm" + x, m(ELBOW), m(WRIST), "upperarm" + x, z=m(ARM_Z[1]))
+        bone("lowerarm_twist_01" + x, m(ELBOW + (WRIST - ELBOW) * .5), m(WRIST), "lowerarm" + x, z=m(ARM_Z[1]))
         N = m(HAND_N)
-        bone("hand" + x, m(WRIST), m(WRIST + HAND_D * .090), "lowerarm" + x, z=N)
+        bone("hand" + x, m(WRIST), m(WRIST + HAND_D * PALM), "lowerarm" + x, z=N)
         for f, pts in FINGERS.items():
             p = "hand" + x
             for i in range(3):
@@ -196,6 +200,11 @@ def skin(body, rig):
     W *= (1 - skull)[:, None]
     W[:, ix["head"]] += skull
 
+    finish_weights(body, rig, W, names, co, lone)
+
+
+def finish_weights(body, rig, W, names, co, lone=0):
+    n, ix = len(co), {k: i for i, k in enumerate(names)}
     # hand twist along the forearm, shoulder twist along the upper arm, hip twist along the thigh
     extra = []
     for x in ("_l", "_r"):
@@ -286,6 +295,8 @@ def constrain(rig):
             c.owner_space = c.target_space = "LOCAL"
 
     for name, lim in LIMITS.items():
+        rest = {"lowerarm": ELBOW_REST, "calf": -KNEE_REST}.get(name, 0)
+        lim = ((lim[0][0] - rest, lim[0][1] - rest), *lim[1:])
         for n in ([name] if name in pbs else [name + "_l", name + "_r"]):
             c = pbs[n].constraints.new("LIMIT_ROTATION")
             c.name, c.owner_space = "Anatomical limit", "LOCAL"
@@ -295,8 +306,8 @@ def constrain(rig):
                 setattr(c, f"max_{ax}", math.radians(hi))
 
     for x in ("_l", "_r"):
-        for bone, tgt, pole, prop, lim in (("calf", "TGT_foot", "CTRL_knee", "leg_ik", (-152, 0)),
-                                           ("lowerarm", "CTRL_hand", "CTRL_elbow", "arm_ik", (0, 150))):
+        for bone, tgt, pole, prop, lim in (("calf", "TGT_foot", "CTRL_knee", "leg_ik", (-152 + KNEE_REST, KNEE_REST)),
+                                           ("lowerarm", "CTRL_hand", "CTRL_elbow", "arm_ik", (-ELBOW_REST, 150 - ELBOW_REST))):
             pb = pbs[bone + x]
             pb.lock_ik_y = pb.lock_ik_z = True
             pb.use_ik_limit_x = True
@@ -370,4 +381,5 @@ def main():
     print("RIG OK bones", len(rig.data.bones), "deform", sum(b.use_deform for b in rig.data.bones), "verts", len(body.data.vertices))
 
 
-main()
+if __name__ == "__main__":
+    main()

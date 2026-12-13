@@ -92,21 +92,25 @@ def main():
             S.frame_set(f)
             ev = src.evaluated_get(bpy.context.evaluated_depsgraph_get())
             truth[who, f] = {b: ev.pose.bones[b].matrix.translation * 100 for b in ("head", "hand_l", "foot_r", "index_03_r", "calf_l")}
-    # mesh
-    sk = clean_skeleton(bpy.data.objects["Leader_Rig"])
-    src = bpy.data.objects["Leader_Body"]
-    body = src.copy()
-    body.data = src.data.copy()
-    body.name = "SK_Dancer"
-    body.data.transform(CM)
-    S.collection.objects.link(body)
-    body.matrix_world = Matrix()
-    body.parent = sk
-    body.matrix_parent_inverse = Matrix()
-    body.modifiers[0].object = sk
-    export(os.path.join(OUT, "SK_Dancer.fbx"), [sk, body], False)
-    bpy.data.objects.remove(body)
-    bpy.data.objects.remove(sk)
+    # meshes: one shared body, or one per dancer when they differ (human.py)
+    bodies = {w: bpy.data.objects[w + "_Body"] for w in ("Leader", "Follower")}
+    same = len(bodies["Leader"].data.vertices) == len(bodies["Follower"].data.vertices)
+    meshes = {"SK_Dancer": "Leader"} if same else {"SK_Leader": "Leader", "SK_Follower": "Follower"}
+    for name, who in meshes.items():
+        sk = clean_skeleton(bpy.data.objects[who + "_Rig"])
+        body = bodies[who].copy()
+        body.data = bodies[who].data.copy()
+        body.name = name
+        body.data.transform(CM)
+        S.collection.objects.link(body)
+        body.parent = None                      # first: the stage turns the dancer, the mesh must not keep that turn
+        body.matrix_basis = Matrix()
+        body.parent = sk
+        body.matrix_parent_inverse = Matrix()
+        next(m for m in body.modifiers if m.type == "ARMATURE").object = sk
+        export(os.path.join(OUT, name + ".fbx"), [sk, body], False)
+        bpy.data.objects.remove(body)
+        bpy.data.objects.remove(sk)
     # animations
     for who in ("Leader", "Follower"):
         sk = clean_skeleton(bpy.data.objects[who + "_Rig"])
@@ -115,7 +119,7 @@ def main():
         bpy.data.objects.remove(sk)
 
     # ---- verification: read the files back as a stranger would
-    for fn in ("SK_Dancer", "A_SugarPush_Leader", "A_SugarPush_Follower"):
+    for fn in (*meshes, "A_SugarPush_Leader", "A_SugarPush_Follower"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.context.scene.render.fps = 30
         bpy.ops.import_scene.fbx(filepath=os.path.join(OUT, fn + ".fbx"), ignore_leaf_bones=False)
@@ -128,6 +132,14 @@ def main():
             hs = [(m.matrix_world @ v.co).z for v in m.data.vertices]
             print("   height", round(max(hs) - min(hs), 3), "m | materials", [x.name for x in m.data.materials], "| UV", len(m.data.uv_layers),
                   "| max influences", max(len(v.groups) for v in m.data.vertices), "| unweighted", sum(not v.groups for v in m.data.vertices))
+            # does the surface sit around its own bones? (a turned mesh looks fine at rest, then tears when it moves)
+            far = []
+            for g in ("hand_l", "hand_r", "foot_l", "foot_r", "head", "calf_l"):
+                i = m.vertex_groups[g].index
+                vs = [(m.matrix_world @ v.co, q.weight) for v in m.data.vertices for q in v.groups if q.group == i and q.weight > .5]
+                b = bones[g]
+                far.append((sum((c * w for c, w in vs), Vector()) / sum(w for _, w in vs) - rig.matrix_world @ ((b.head_local + b.tail_local) / 2)).length)
+            print("   skin to bone, worst:", round(max(far) * 100, 1), "cm", "OK" if max(far) < .12 else "<<< MESH AND SKELETON DO NOT LINE UP")
         if fn.startswith("A_"):
             who = fn.split("_")[-1]
             act = rig.animation_data.action

@@ -126,6 +126,12 @@ def animate(rig, D):
     for k in ("arm_ik_l", "arm_ik_r", "leg_ik_l", "leg_ik_r"):
         rig[k] = 1.0
     rest_pelvis = P["pelvis"].bone.matrix_local
+    # body proportions: the same choreography fits any height
+    stand = P["pelvis"].bone.head_local.z
+    tall = stand / .955
+    legs = P["thigh_l"].bone.length + P["calf_l"].bone.length
+    arm = min(1, (P["upperarm_l"].bone.length + P["lowerarm_l"].bone.length) / .530)
+    grasp = P["hand_l"].bone.length / .090 * .105
     last = {}
     keyed = set()
 
@@ -158,7 +164,7 @@ def animate(rig, D):
         # ---- pelvis
         pitch, back, twist = C["pitch"](x), C["back"](x), C["twist"](x)
         u = C["u"](x)
-        z = .955 - C["drop"](x) - .010 * math.cos(2 * math.pi * x)
+        z = stand - C["drop"](x) - .010 * math.cos(2 * math.pi * x)
         yaw = -5 * sup + twist * .25
         rot = Euler((0, 0, 0)).to_matrix()
         rot = Matrix.Rotation(R(yaw), 3, "Z") @ Matrix.Rotation(R(pitch), 3, "X") @ Matrix.Rotation(R(3.5 * sup), 3, "Y")
@@ -184,7 +190,7 @@ def animate(rig, D):
             hip = M @ rest_pelvis.inverted() @ P["thigh_" + s].bone.head_local
             ball0, ank0 = P["ball_" + s].bone.head_local, P["foot_" + s].bone.head_local
             off = ank0 - ball0
-            reach = .803                                          # never fully straight: avoids knee snap
+            reach = .9625 * legs                                  # never fully straight: avoids knee snap
             a = heel
             while a < 62:
                 o = turn.to_3x3() @ (Matrix.Rotation(R(a), 3, "X") @ off)
@@ -195,7 +201,7 @@ def animate(rig, D):
             heels[s].append(a)
             key("CTRL_foot_" + s, f, True)
             kp = g + turn.to_3x3() @ Vector((side[s] * .03, -.45, 0))
-            kp.z = .52
+            kp.z = .52 * tall
             krest = P["CTRL_knee_" + s].bone.matrix_local
             set_arm_space(P["CTRL_knee_" + s], Matrix.Translation(kp) @ krest.to_3x3().to_4x4())
             key("CTRL_knee_" + s, f, True)
@@ -205,7 +211,7 @@ def animate(rig, D):
         for s in (main, other):
             isf = s == other
             across = -hy if isf else hy                                   # leader's left / follower's right: same side of the slot
-            wrist = Vector((hu - sg * .105, across, hz - .012 * sg))
+            wrist = Vector((hu - sg * grasp * .76, across, hz - .035 * sg))
             wrist = to_local @ wrist
             fw = to_local.to_3x3() @ Vector((sg, 0, 0))
             med = Vector((-side[s], 0, 0))
@@ -217,15 +223,16 @@ def animate(rig, D):
             grip = 1.0
             if isf:
                 fx, fy, fz = (c(x) for c in free)
-                rel = Vector((side[s] * fx, loc.y - fy, fz - (.955 - z)))
+                rel = Vector((side[s] * fx * arm, loc.y - fy * arm, fz * tall - (stand - z)))
                 rel.x += loc.x
                 relaxed = frame_axes(Vector((side[s] * .55, -.45, -.62 if sg == 1 else -.25)), Vector((side[s] * .75, -.1, .6)))
                 wrist = rel.lerp(wrist, both)
                 hand_rot = relaxed.to_quaternion().slerp(hand_rot.to_quaternion(), both).to_matrix()
                 grip = both
+            hold = .55 if sg == 1 else .80                            # the leader's fingers stay open under the follower's
             set_arm_space(P["CTRL_hand_" + s], Matrix.Translation(wrist) @ hand_rot.to_4x4())
             key("CTRL_hand_" + s, f, True)
-            el = Vector((loc.x + side[s] * .42, loc.y + .32, .88))
+            el = Vector((loc.x + side[s] * .42, loc.y + .32, .88 * tall))
             erest = P["CTRL_elbow_" + s].bone.matrix_local
             set_arm_space(P["CTRL_elbow_" + s], Matrix.Translation(el) @ erest.to_3x3().to_4x4())
             key("CTRL_elbow_" + s, f, True)
@@ -236,7 +243,7 @@ def animate(rig, D):
             for i, (fn, amt) in enumerate((("index", .75), ("middle", 1.0), ("ring", 1.0), ("pinky", .85))):
                 a = 10 + 5 * i
                 for j, (rel_a, hook) in enumerate(((a, 18), (a + 8, 52), (a, 30)), 1):
-                    P[f"{fn}_0{j}_{s}"].rotation_euler = (R(-(rel_a * (1 - grip) + hook * amt * grip)), 0, 0)
+                    P[f"{fn}_0{j}_{s}"].rotation_euler = (R(-(rel_a * (1 - grip) + hook * amt * grip * hold)), 0, 0)
                     if f % 4 == 1:
                         key(f"{fn}_0{j}_{s}", f)
     # heels roll up and down over several frames, which keeps the knees fluid
@@ -351,16 +358,24 @@ def check(rigs):
     print("CHECK planted foot slides per frame:", mm(slide))
 
 
-def main():
-    out = sys.argv[sys.argv.index("--") + 1]
+def one_body_twice():
     rig, body = bpy.data.objects["Dancer_Rig"], bpy.data.objects["Dancer_Body"]
-    bpy.context.scene.render.fps = FPS
     r2, b2 = duplicate(rig, body)
     rig.name, body.name, r2.name, b2.name = "Leader_Rig", "Leader_Body", "Follower_Rig", "Follower_Body"
     suit = b2.data.materials[1].copy()
     suit.name = "Suit_Follower"
     suit.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (.20, .018, .045, 1)
     b2.data.materials[1] = suit
+    return rig, r2
+
+
+def main():
+    out = sys.argv[sys.argv.index("--") + 1]
+    bpy.context.scene.render.fps = FPS
+    if "Follower_Rig" in bpy.data.objects:           # two different bodies, from human.py
+        rig, r2 = bpy.data.objects["Leader_Rig"], bpy.data.objects["Follower_Rig"]
+    else:
+        rig, r2 = one_body_twice()
     for r, D in ((rig, LEADER), (r2, FOLLOWER)):
         r.rotation_euler = (0, 0, R(D["yaw"]))
         animate(r, D)
@@ -370,4 +385,5 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=out)
 
 
-main()
+if __name__ == "__main__":
+    main()
