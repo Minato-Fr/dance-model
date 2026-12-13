@@ -1,0 +1,10 @@
+*.blend1
+*.blend2
+__pycache__/
+render/
+
+# Unreal
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
