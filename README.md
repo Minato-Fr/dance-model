@@ -71,4 +71,4 @@ Le sugar push est animé à la main d'après la leçon [Sugar Push – The Heart
 
 ## Crédits
 
-Les corps réalistes sont créés avec [MPFB / MakeHuman](https://static.makehumancommunity.org/mpfb.html), dont les ressources de base sont [publiées en CC0](https://static.makehumancommunity.org/mpfb/faq/is_it_really_free.html).
+Les corps réalistes sont créés avec [MPFB / MakeHuman](https://static.makehumancommunity.org/mpfb/downloads.html), dont les ressources de base sont [publiées en CC0](https://static.makehumancommunity.org/mpfb/faq/is_it_really_free.html).
